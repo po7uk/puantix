@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION='1.8.4';
+const APP_VERSION='1.8.5';
 let amountsVisible=false; // Privacy is deliberately session-only; every new launch starts hidden.
 const KEY='mesaitakip-v2',OLD='mesaitakip-v1',MONTHS=['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'],DAYS=['Pzt','Sal','Çar','Per','Cum','Cmt','Paz'];
 let settingsSection="salary",pickerTarget="",pickerHours=0,pickerMinutes=0;
@@ -83,19 +83,41 @@ function parseRate(v){let raw=String(v).trim();if(!/^\d{1,3}(?:[.,]\d{1,2})?$/.t
 function fmtRate(v){return Number(v).toLocaleString('tr-TR',{minimumFractionDigits:2,maximumFractionDigits:2})}
 function emptySum(){return {a:0,b:0,h:0,p125:0,p150:0,p200:0,total:0,worked:0,annual:0,hourly:0,work:0}}
 function sum(items){let s=emptySum();for(let x of items)for(let k of Object.keys(s))s[k]+=n(x[k]);return s}
-function weekly(start){let dates=Array.from({length:7},(_,i)=>iso(add(start,i))),rs=dates.map(date=>({date,...(rec(date)||{})})),reduction=0,eligibleDays=0;
-for(let i=0;i<5;i++){let f=holidayFraction(rs[i]);reduction+=f*8;eligibleDays+=1-f}
-let required=40-reduction,workMS=rs.slice(0,6).reduce((a,r)=>a+n(r.work),0),annual=rs.slice(0,6).reduce((a,r)=>a+n(r.annual)*8,0),hourly=rs.slice(0,6).reduce((a,r)=>a+n(r.hourly),0),holidayMS=rs.slice(0,6).reduce((a,r)=>a+n(r.holidayWork),0),sunday=n(rs[6].work),sundayHoliday=n(rs[6].holidayWork),credited=workMS+annual+hourly+holidayMS,blocked=hourly>0;
-let extra=blocked?0:Math.max(0,Math.min(workMS,credited-required-holidayMS)),a=Math.min(extra,eligibleDays),b=Math.max(0,extra-a),alloc={};for(let r of rs)alloc[r.date]={a:0,b:0};alloc[rs[6].date].b=sunday;
-let rem=extra,chunks=[];for(let r of rs.slice(0,6).reverse()){let h=Math.min(rem,n(r.work));if(h>0)chunks.push({date:r.date,h});rem-=h;if(rem<=1e-8)break}chunks.reverse();let left=a;for(let c of chunks){let aa=Math.min(c.h,left);alloc[c.date].a=aa;alloc[c.date].b=c.h-aa;left-=aa}
-return {start:iso(start),end:dates[6],dates,required,eligibleDays,workMS,annual,hourly,holidayMS,sunday,sundayHoliday,credited,blocked,a,b:b+sunday,h:holidayMS+sundayHoliday,alloc,worked:workMS+holidayMS+sunday+sundayHoliday}}
+// A Monday–Sunday calendar week is divided at a calendar-month boundary.
+// Normal obligation: 8h per Mon–Fri in the fragment; 1.25 FM capacity: 1h per eligible weekday.
+// Holidays reduce both limits proportionally; the two month fragments total 40h / 5h without holidays.
+function segmentStart(date){const monday=iso(weekStart(date)),monthStart=`${date.slice(0,7)}-01`;return monday>monthStart?monday:monthStart}
+function weekSegments(monday){const dates=Array.from({length:7},(_,i)=>iso(add(parse(monday),i)));return [...new Set(dates.map(segmentStart))].map(s=>weekly(parse(s)))}
+function weekly(start){
+ const startDate=iso(start),naturalEnd=iso(add(weekStart(startDate),6)),monthLast=iso(new Date(start.getFullYear(),start.getMonth()+1,0));
+ const segEnd=naturalEnd<monthLast?naturalEnd:monthLast;
+ const dates=[];for(let d=startDate;d<=segEnd;d=iso(add(parse(d),1)))dates.push(d);
+ const rs=dates.map(date=>({date,...(rec(date)||{})}));
+ let reduction=0,eligibleDays=0,normalDays=0;
+ for(const r of rs){const dow=parse(r.date).getDay();if(dow>=1&&dow<=5){const f=holidayFraction(r);normalDays++;reduction+=f*8;eligibleDays+=1-f}}
+ const required=normalDays*8-reduction,ms=rs.filter(r=>parse(r.date).getDay()!==0),sun=rs.filter(r=>parse(r.date).getDay()===0);
+ const workMS=ms.reduce((a,r)=>a+n(r.work),0),annual=ms.reduce((a,r)=>a+n(r.annual)*8,0),hourly=ms.reduce((a,r)=>a+n(r.hourly),0),holidayMS=ms.reduce((a,r)=>a+n(r.holidayWork),0);
+ const sunday=sun.reduce((a,r)=>a+n(r.work),0),sundayHoliday=sun.reduce((a,r)=>a+n(r.holidayWork),0),credited=workMS+annual+hourly+holidayMS,blocked=hourly>0;
+ const extra=blocked?0:Math.max(0,Math.min(workMS,credited-required-holidayMS));
+ const a=Math.min(extra,eligibleDays),b=Math.max(0,extra-a),alloc={};for(const r of rs)alloc[r.date]={a:0,b:0};
+ for(const r of sun)alloc[r.date].b=n(r.work);
+ let rem=extra,chunks=[];for(const r of [...ms].reverse()){const h=Math.min(rem,n(r.work));if(h>0)chunks.push({date:r.date,h});rem-=h;if(rem<=1e-8)break}
+ chunks.reverse();let left=a;for(const c of chunks){const aa=Math.min(c.h,left);alloc[c.date].a=aa;alloc[c.date].b=c.h-aa;left-=aa}
+ return {start:startDate,end:segEnd,dates,required,eligibleDays,workMS,annual,hourly,holidayMS,sunday,sundayHoliday,credited,blocked,a,b:b+sunday,h:holidayMS+sundayHoliday,alloc,worked:workMS+holidayMS+sunday+sundayHoliday}
+}
+function fmIdForSegment(start,pool){return fmId(pool==='sun'?iso(weekStart(start)):start,pool)}
+function fmChoiceForSegment(start,pool){const id=fmIdForSegment(start,pool),saved=db.fmChoices?.[id];if(saved)return saved;
+ // Honor historical decisions made before month-end splitting, unless the fragment has its own choice.
+ if(pool==='ms'&&start!==iso(weekStart(start))){const legacy=db.fmChoices?.[fmId(iso(weekStart(start)),'ms')];return legacy?.splitPeriod?undefined:legacy;}
+ return undefined;
+}
 function calculate(){
- let starts=[...new Set(db.records.filter(r=>validDate(r.date)).map(r=>iso(weekStart(r.date))))].sort(),weeks=starts.map(s=>weekly(parse(s))),alloc={};
- for(let w of weeks)Object.assign(alloc,w.alloc);
- let items=db.records.filter(r=>validDate(r.date)).map(r=>{
-   let cat=alloc[r.date]||{a:0,b:0},a=cat.a,b=cat.b,h=n(r.holidayWork),rate=hourlyAt(r.date),pool=parse(r.date).getDay()===0?'sun':'ms';
-   let mode=db.fmChoices?.[fmId(iso(weekStart(r.date)),pool)]?.mode||'pay';
-   let grossTotal=(a*1.25+b*1.5+h*2)*rate;
+ const starts=[...new Set(db.records.filter(r=>validDate(r.date)).map(r=>segmentStart(r.date)))].sort(),weeks=starts.map(s=>weekly(parse(s))),alloc={};
+ for(const w of weeks)Object.assign(alloc,w.alloc);
+ const items=db.records.filter(r=>validDate(r.date)).map(r=>{
+   const cat=alloc[r.date]||{a:0,b:0},a=cat.a,b=cat.b,h=n(r.holidayWork),rate=hourlyAt(r.date),pool=parse(r.date).getDay()===0?'sun':'ms';
+   const mode=fmChoiceForSegment(segmentStart(r.date),pool)?.mode||'pay';
+   const grossTotal=(a*1.25+b*1.5+h*2)*rate;
    return {...r,a,b,h,worked:n(r.work)+h,p125:a*rate*1.25,p150:b*rate*1.5,p200:h*rate*2,grossTotal,total:mode==='leave'?0:grossTotal,mode,paymentMonth:payMonth(r.date)};
  }).sort((a,b)=>a.date.localeCompare(b.date));
  return {items,weeks};
@@ -107,13 +129,13 @@ function fmLots(){
  const {weeks,items}=calculate();let result=[];
  for(const w of weeks){
    for(const pool of ['ms','sun']){
-     const entries=items.filter(r=>w.dates.includes(r.date)&&(pool==='sun'?r.date===w.end:r.date!==w.end));
+     const entries=items.filter(r=>w.dates.includes(r.date)&&(pool==='sun'?parse(r.date).getDay()===0:parse(r.date).getDay()!==0));
      const a=entries.reduce((v,r)=>v+r.a,0),b=entries.reduce((v,r)=>v+r.b,0),h=entries.reduce((v,r)=>v+r.h,0);
      const weighted=+(a*1.25+b*1.5+h*2).toFixed(8);if(weighted<1/120)continue;
-     const id=fmId(w.start,pool),choice=db.fmChoices?.[id];
+     const id=fmIdForSegment(w.start,pool),choice=fmChoiceForSegment(w.start,pool);
      if(choice?.mode!=='leave')continue;
      const available=iso(add(parse(w.end),1)),expires=addCalendarMonths(available,6);
-     const refDate=choice.referenceDate|| (pool==='sun'?w.end:iso(add(parse(w.start),5)));
+     const refDate=choice.referenceDate|| (pool==='sun'?w.end:(w.dates.filter(d=>parse(d).getDay()!==0).at(-1)||w.end));
      const baseRate=Number.isFinite(Number(choice.baseRate))?Number(choice.baseRate):hourlyAt(refDate);
      result.push({id,week:w.start,pool,a,b,h,weighted,baseRate,available,expires,referenceDate:refDate});
    }
@@ -148,10 +170,10 @@ function fmBalanceForEdit(date){let prior=db.fmUses;try{db.fmUses=prior.filter(u
 function fmPayoutsForMonth(key){return fmLedger().lots.filter(x=>x.paymentMonth===key&&x.remaining>1e-8)}
 function fmExpiryAmount(key){return fmPayoutsForMonth(key).reduce((v,x)=>v+x.payout,0)}
 function fmWeekData(week,pool){
- const w=weekly(parse(week)),entries=calculate().items.filter(x=>w.dates.includes(x.date)&&(pool==='sun'?x.date===w.end:x.date!==w.end));
+ const w=weekly(parse(week)),entries=calculate().items.filter(x=>w.dates.includes(x.date)&&(pool==='sun'?parse(x.date).getDay()===0:parse(x.date).getDay()!==0));
  let a=entries.reduce((v,r)=>v+r.a,0),b=entries.reduce((v,r)=>v+r.b,0),h=entries.reduce((v,r)=>v+r.h,0);
- let refDate=pool==='sun'?w.end:iso(add(parse(week),5));
- let choice=db.fmChoices?.[fmId(week,pool)];
+ let refDate=pool==='sun'?w.end:(w.dates.filter(d=>parse(d).getDay()!==0).at(-1)||w.end);
+ let choice=fmChoiceForSegment(week,pool);
  return {a,b,h,weighted:a*1.25+b*1.5+h*2,rate:choice?.baseRate??hourlyAt(refDate),refDate,mode:choice?.mode||'pay'};
 }
 function setRecord(r){if(!validDate(r.date))throw Error('Geçerli tarih girin.');for(let k of ['work','annual','hourly','holidayWork'])if(!Number.isFinite(Number(r[k]))||Number(r[k])<0)throw Error('Süre negatif olamaz.');if(n(r.work)+n(r.holidayWork)>24||n(r.annual)>1||n(r.hourly)>24)throw Error('Günlük süre veya izin sınırı aşıldı.');if(parse(r.date).getDay()===0&&(n(r.annual)||n(r.hourly)))throw Error('Pazar günü izin girilemez.');if(parse(r.date).getDay()===0&&r.holidayType!=='none'&&n(r.work)>0)throw Error('Pazar resmî tatil mesaisini resmî tatil alanına girin.');let clean={date:r.date,work:n(r.work),annual:n(r.annual),hourly:n(r.hourly),holidayType:r.holidayType||'none',holidayWork:n(r.holidayWork),note:String(r.note||''),inputMode:r.inputMode||'net',startTime:r.startTime||'',endTime:r.endTime||'',dinner:!!r.dinner,legacy:false};db.records=db.records.filter(x=>x.date!==clean.date);if(clean.work||clean.annual||clean.hourly||clean.holidayWork||clean.holidayType!=='none'||clean.note||n(r.fmLeave))db.records.push(clean)}
@@ -173,18 +195,19 @@ function calendarCutoffInfo(){
 }
 function fmSummaryRow(week,pool){
  let x=fmWeekData(week,pool);if(x.weighted<1/120)return '';
- let id=fmId(week,pool),mode=x.mode,lot=fmLedger().lots.find(y=>y.id===id),isComplete=iso(add(parse(week),7))<=iso(today),confirmed=db.fmChoices?.[id]?.confirmed===true;
+ let id=fmIdForSegment(week,pool),mode=x.mode,lot=fmLedger().lots.find(y=>y.id===id),isComplete=iso(add(parse(weekly(parse(week)).end),1))<=iso(today),confirmed=fmChoiceForSegment(week,pool)?.confirmed===true;
  let payAmount=(x.a*1.25+x.b*1.5+x.h*2)*x.rate;
- return `<div class="fmWeekSummary ${pool==='sun'?'sunday':''}"><div class="fmWeekTop"><strong>${pool==='sun'?'Pazar değerlendirmesi':'Pzt–Cmt değerlendirmesi'}</strong><div class="fmToggle"><button data-fm-choice="${esc(id)}" data-mode="pay" ${isComplete?'':'disabled'} class="${mode==='pay'?'picked':''}">Ücret</button><button data-fm-choice="${esc(id)}" data-mode="leave" ${isComplete?'':'disabled'} class="${mode==='leave'?'picked':''}">İzin</button></div></div><div class="tiny">1,25× ${fmt(x.a)} · 1,50× ${fmt(x.b)} · Resmî tatil 2× ${fmt(x.h)}</div><div class="fmWeekBottom"><span class="tiny">${mode==='leave'?`Hak: ${fmt(x.weighted)} · 6 ay geçerli`:'Haftalık toplam FM ücreti'}</span><strong>${mode==='leave'?fmt(lot?.remaining??x.weighted)+' kalan':money(payAmount)}</strong></div>${!isComplete?'<div class="tiny">Seçim, hafta tamamlandıktan sonraki pazartesi açılır.</div>':confirmed?'<div class="tiny fmConfirmed">✓ Karar onaylandı</div>':`<div class="fmConfirmRow"><span class="tiny">${mode==='leave'?'İzin seçildi':'Otomatik Ücret'} · onay bekliyor</span><button type="button" class="btn alt mini" data-fm-confirm="${esc(id)}">Kararı onayla</button></div>`}${mode==='leave'?`<div class="tiny">${lot?`Kullanılabilir: ${dayText(lot.available)} · Son kullanım: ${dayText(fmLastUseDate(lot.expires))} · Ücrete dönüşüm: ${dayText(lot.expires)} · İlk saatlik ücret: ${money(lot.baseRate)}`:'Hak hesaplanıyor'}</div>`:''}</div>`
+ return `<div class="fmWeekSummary ${pool==='sun'?'sunday':''}"><div class="fmWeekTop"><strong>${pool==='sun'?'Pazar değerlendirmesi':'Pzt–Cmt değerlendirmesi'}</strong><div class="fmToggle"><button data-fm-choice="${esc(id)}" data-mode="pay" ${isComplete?'':'disabled'} class="${mode==='pay'?'picked':''}">Ücret</button><button data-fm-choice="${esc(id)}" data-mode="leave" ${isComplete?'':'disabled'} class="${mode==='leave'?'picked':''}">İzin</button></div></div><div class="tiny">1,25× ${fmt(x.a)} · 1,50× ${fmt(x.b)} · Resmî tatil 2× ${fmt(x.h)}</div><div class="fmWeekBottom"><span class="tiny">${mode==='leave'?`Hak: ${fmt(x.weighted)} · 6 ay geçerli`:'Haftalık toplam FM ücreti'}</span><strong>${mode==='leave'?fmt(lot?.remaining??x.weighted)+' kalan':money(payAmount)}</strong></div>${!isComplete?'<div class="tiny">Seçim, bu hesap dönemi tamamlandıktan sonraki gün açılır.</div>':confirmed?'<div class="tiny fmConfirmed">✓ Karar onaylandı</div>':`<div class="fmConfirmRow"><span class="tiny">${mode==='leave'?'İzin seçildi':'Otomatik Ücret'} · onay bekliyor</span><button type="button" class="btn alt mini" data-fm-confirm="${esc(id)}">Kararı onayla</button></div>`}${mode==='leave'?`<div class="tiny">${lot?`Kullanılabilir: ${dayText(lot.available)} · Son kullanım: ${dayText(fmLastUseDate(lot.expires))} · Ücrete dönüşüm: ${dayText(lot.expires)} · İlk saatlik ücret: ${money(lot.baseRate)}`:'Hak hesaplanıyor'}</div>`:''}</div>`
 }
 function monthRecords(){
  let {items}=calculate(),list=items.filter(x=>x.date.startsWith(mKey(view))),byDate=new Map(list.map(x=>[x.date,x]));
  let html='';for(let d=1;d<=end(view);d++){
   let date=iso(new Date(view.getFullYear(),view.getMonth(),d)),r=byDate.get(date),weekday=parse(date).getDay();
   if(r)html+=itemLine(r);else if(fmUseOn(date)>0)html+=`<div class="dailyRecord"><div class="dailyRow"><div><strong>${DAYS[(parse(date).getDay()+6)%7]} · ${dayText(date)}</strong><div class="muted">FM izni ${fmt(fmUseOn(date))}</div></div><div class="actions"><button data-date="${date}" class="btn alt mini">Düzenle</button><button data-delete-date="${date}" class="btn danger mini">Sil</button></div></div></div>`;
-  if(weekday===5){let week=iso(weekStart(date)),sat=rec(iso(add(parse(date),1)));if(!sat||n(sat.work)+n(sat.holidayWork)===0)html+=fmSummaryRow(week,'ms')}
-  if(weekday===6){let week=iso(weekStart(date)),sat=rec(date);if(sat&&n(sat.work)+n(sat.holidayWork)>0)html+=fmSummaryRow(week,'ms')}
-  if(weekday===0){let week=iso(weekStart(date));html+=fmSummaryRow(week,'sun')}
+  if(weekday===5){let week=segmentStart(date),sat=rec(iso(add(parse(date),1)));if(d===end(view)||!sat||n(sat.work)+n(sat.holidayWork)===0)html+=fmSummaryRow(week,'ms')}
+  if(weekday===6){let week=segmentStart(date),sat=rec(date);if(sat&&n(sat.work)+n(sat.holidayWork)>0)html+=fmSummaryRow(week,'ms')}
+  if(weekday===0){let week=segmentStart(date);html+=fmSummaryRow(week,'sun')}
+  if(d===end(view)&&weekday!==5&&weekday!==6&&weekday!==0){html+=fmSummaryRow(segmentStart(date),'ms')}
  }
  return html||'<div class="empty">Bu ay için kayıt yok.</div>';
 }
@@ -292,10 +315,10 @@ function reportFMStatus(year){
 // 1.8: Only flag finished weeks with actual FM and no explicit wage/leave decision.
 function pendingFMChoices(){
  const now=iso(new Date()),all=calculate().weeks||[],out=[];
- for(const w of all){if(iso(add(parse(w.start),7))>now)continue;
+ for(const w of all){if(iso(add(parse(w.end),1))>now)continue;
   for(const pool of ['ms','sun']){
-   const info=fmWeekData(w.start,pool),id=fmId(w.start,pool);
-   if(info.weighted>1/120&&db.fmChoices?.[id]?.confirmed!==true)out.push({id,week:w.start,pool,mode:db.fmChoices?.[id]?.mode||'pay',raw:info.a+info.b+info.h,weighted:info.weighted});
+   const info=fmWeekData(w.start,pool),id=fmIdForSegment(w.start,pool);
+   if(info.weighted>1/120&&fmChoiceForSegment(w.start,pool)?.confirmed!==true)out.push({id,week:w.start,pool,mode:fmChoiceForSegment(w.start,pool)?.mode||'pay',raw:info.a+info.b+info.h,weighted:info.weighted});
   }
  }
  return out.sort((a,b)=>b.week.localeCompare(a.week));
@@ -334,7 +357,7 @@ function report(){
     <div class="reportFMMonth"><div><span>Ücret seçilen FM</span><strong>${fmt(paidHours)}</strong></div><div><span>İzne çevrilen (katsayılı)</span><strong>${fmt(leaveHours)}</strong></div><div><span>Kullanılan FM izni</span><strong>${fmt(monthUse)}</strong></div><div><span>Süresi dolup ödenen</span><strong>${fmt(monthExpH)} · ${money(monthExpiry.reduce((v,x)=>v+x.payout,0))}</strong></div></div>
     <h3 class="weekReportTitle">Haftalık çalışma ve FM tercihleri</h3>
     ${w.map(x=>{const ms=fmWeekData(x.start,'ms'),sun=fmWeekData(x.start,'sun');return `<div class="weekrow"><strong>${dayText(x.start)} – ${dayText(x.end)}</strong><div class="tiny">Fiilî toplam ${fmt(x.worked)} (Pazar ${fmt(x.sunday+x.sundayHoliday)}, Resmî Tatil ${fmt(x.h)})</div><div class="tiny">Yükümlülük ${fmt(x.required)} · Yıllık izin ${fmt(x.annual)} · Saatlik izin ${fmt(x.hourly)} · Hesaba esas ${fmt(x.credited)}</div><div class="tiny">FM 1,25× ${fmt(x.a)} · FM 1,50× ${fmt(x.b)} · Tatil 2× ${fmt(x.h)}${x.blocked?' · Saatlik izin: Pzt–Cmt FM yok':''}</div>
-    <div class="weekFMChoices"><div><span>Pzt–Cmt · ${ms.mode==='leave'?'İzin':'Ücret'}</span><strong>${ms.mode==='leave'?`Kazanılan izin ${fmt(ms.weighted)}`:`FM ${fmt(ms.a+ms.b+ms.h)} · ${money((ms.a*1.25+ms.b*1.5+ms.h*2)*ms.rate)}`}</strong></div><div><span>Pazar · ${sun.mode==='leave'?'İzin':'Ücret'}</span><strong>${sun.mode==='leave'?`Kazanılan izin ${fmt(sun.weighted)}`:`FM ${fmt(sun.a+sun.b+sun.h)} · ${money((sun.a*1.25+sun.b*1.5+sun.h*2)*sun.rate)}`}</strong></div></div></div>`}).join('')||'<div class="empty">Bu ay için haftalık kayıt yok.</div>'}
+    <div class="weekFMChoices"><div><span>Pzt–Cmt · ${ms.mode==='leave'?'İzin':'Ücret'}</span><strong>${ms.mode==='leave'?`Kazanılan izin ${fmt(ms.weighted)}`:`FM ${fmt(ms.a+ms.b+ms.h)} · ${money((ms.a*1.25+ms.b*1.5+ms.h*2)*ms.rate)}`}</strong></div>${sun.weighted>1/120?`<div><span>Pazar · ${sun.mode==='leave'?'İzin':'Ücret'}</span><strong>${sun.mode==='leave'?`Kazanılan izin ${fmt(sun.weighted)}`:`FM ${fmt(sun.a+sun.b+sun.h)} · ${money((sun.a*1.25+sun.b*1.5+sun.h*2)*sun.rate)}`}</strong></div>`:''}</div></div>`}).join('')||'<div class="empty">Bu ay için haftalık kayıt yok.</div>'}
     </div>`:''}</div>`
  }).join('');
  shell(`<section class="panel"><div class="periodnav"><button class="navbtn" data-year="-1">‹</button><strong>${y} yıllık rapor</strong><button class="navbtn" data-year="1">›</button></div>
@@ -372,7 +395,7 @@ function helpFAQ(){
    ['Günlük kayıt nasıl eklenir?','Kayıt ekranında tarihi seçip net çalışma süresi yazabilir ya da başlangıç ve bitiş saatini girerek dinlenme kesintisinden sonra kalan net süreyi hesaplatabilirsin. Yıllık izin, Saatlik izin ve FM izni aynı ekrandadır.']]],
   ['Kullanım kolaylıkları',[[ 'Günlük kayıtta günler arasında nasıl geçerim?', 'Tarih alanına dokunarak takvimden gün seçebilirsin. Tarihin yanındaki oklarla veya Günlük Kayıt kartında sağa/sola kaydırarak gün değiştirebilirsin. Kaydedilmemiş değişiklik varsa onay sorulur.' ],['Bekleyen FM kararlarını nereden görürüm?', 'Özet ekranında tamamlanmış haftaların onay bekleyen FM kararları ve yaklaşan FM izin bitişleri gösterilir. Ücret varsayılan olarak otomatik seçilir, İzin tercihi yapılmışsa korunur. Tüm Kararları Onayla ile hem Ücret hem İzin tercihlerini toplu onaylayabilir veya Takvim’de tek tek onaylayabilirsin.'],['Gerçek bordroyla tahmini tutarı nasıl karşılaştırırım?', 'Bordro ekranına gerçek ele geçen net ödemeyi kaydet. Tahmini ile gerçekleşen tutar ve fark aynı bölümde gösterilir.'],['Aylık raporu nasıl dışa aktarırım?', 'Raporlar ekranında bir ayı açıp Bu ay CSV ya da PDF / Yazdır seçeneğini kullan. PDF / Yazdır, cihazın yazdırma / PDF kaydetme arayüzünü kullanır. Bordro ekranından da seçili ay için erişebilirsin.']]],
   ['Fazla mesai',[
-   ['FM katsayıları nasıl uygulanır?','Pazartesi–Cumartesi haftasında 40 saati aşan ve 45 saate kadar olan çalışma 1,25; 45 saati aşan bölüm 1,50 katsayıyla değerlendirilir. Pazar mesaisi 1,50; resmî tatil mesaisi 2,00 katsayılıdır. İzin ve resmî tatil etkileri haftalık hesapta dikkate alınır.'],
+   ['FM katsayıları nasıl uygulanır?','Pazartesi–Cumartesi haftasında 40 saati aşan ve 45 saate kadar olan çalışma 1,25; 45 saati aşan bölüm 1,50 katsayıyla değerlendirilir. Pazar mesaisi 1,50; resmî tatil mesaisi 2,00 katsayılıdır. İzin ve resmî tatil etkileri haftalık hesapta dikkate alınır. Hafta iki aya bölünürse her ayın normal iş günleri için yükümlülük 8 saat/gün, 1,25 katsayılı bölüm 1 saat/gün olarak ayrı hesaplanır (örneğin 30 Kasım 2026 için 8 saat + 1 saatlik 1,25 aralığı).'],
    ['Haftalık toplu girişte güncel haftaya nasıl dönerim?','Haftalık toplu giriş her açıldığında içinde bulunduğumuz Pazartesi–Pazar haftasını gösterir. Hafta başlangıcı alanından başka haftayı da seçebilirsin.'],
    ['Pazartesi–Cuma günlerini topluca 8 saat nasıl doldururum?','Haftalık toplu girişte Pzt–Cum uygun günleri 8 saat doldur düğmesine dokun. Kayıtlı veya önceden doldurulmuş günler ve tanınan resmî tatiller atlanır. Gerekirse “Doldurmayı geri al” ile kaydetmeden vazgeçebilirsin. Ardından Haftayı kaydet düğmesine dokun.'],
    ['Akıllı kayıt ne yapar?','Günlük kayıtta yeni hafta içi normal iş günleri için 8 saat; hafta sonu ve tam gün resmî tatillerde 0 saat önerir. Yarım günlerde 4 saat önerilir. Eski kayıtlar değiştirilmez. Özet ekranında son 28 gündeki kayıtsız iş günleri listelenir.'],
@@ -455,17 +478,17 @@ if(x.id==='approveAllFM'){
  const payCount=pending.filter(x=>x.mode==='pay').length,leaveCount=pending.length-payCount;
  if(!confirm(`${pending.length} FM kararı onaylanacak: ${payCount} Ücret, ${leaveCount} İzin. Seçili tercihler değiştirilmeyecek. Onaylıyor musun?`))return;
  db.fmChoices=db.fmChoices||{};
- for(const item of pending){const info=fmWeekData(item.week,item.pool),old=db.fmChoices[item.id];db.fmChoices[item.id]={...old,mode:item.mode,confirmed:true,referenceDate:old?.referenceDate||info.refDate,baseRate:old?.baseRate??hourlyAt(info.refDate)};}
+ for(const item of pending){const info=fmWeekData(item.week,item.pool),old=fmChoiceForSegment(item.week,item.pool);db.fmChoices[item.id]={...old,mode:item.mode,confirmed:true,referenceDate:old?.referenceDate||info.refDate,baseRate:old?.baseRate??hourlyAt(info.refDate),splitPeriod:true};}
  save();notify(`${pending.length} FM kararı onaylandı (${payCount} Ücret, ${leaveCount} İzin).`);return;
 }
 if(x.dataset.fmConfirm){
  const id=x.dataset.fmConfirm,parts=id.split('|'),week=parts[0],pool=parts[1];
  if(!validDate(week)||!['ms','sun'].includes(pool)||iso(add(parse(week),7))>iso(today))throw Error('FM kararının haftası henüz tamamlanmadı.');
- const info=fmWeekData(week,pool);if(info.weighted<=1/120)throw Error('Onaylanacak fazla mesai bulunmuyor.');
- db.fmChoices=db.fmChoices||{};const old=db.fmChoices[id];db.fmChoices[id]={...old,mode:old?.mode||'pay',confirmed:true,referenceDate:old?.referenceDate||info.refDate,baseRate:old?.baseRate??hourlyAt(info.refDate)};
+ const partStart=pool==='sun'?segmentStart(iso(add(parse(week),6))):week;const info=fmWeekData(partStart,pool);if(info.weighted<=1/120)throw Error('Onaylanacak fazla mesai bulunmuyor.');
+ db.fmChoices=db.fmChoices||{};const old=fmChoiceForSegment(partStart,pool);db.fmChoices[id]={...old,mode:old?.mode||'pay',confirmed:true,referenceDate:old?.referenceDate||info.refDate,baseRate:old?.baseRate??hourlyAt(info.refDate),splitPeriod:true};
  save();notify('FM kararı onaylandı.');return;
 }
-if(x.dataset.fmChoice){let id=x.dataset.fmChoice,mode=x.dataset.mode,parts=id.split('|'),week=parts[0],pool=parts[1];if(!validDate(week)||!['ms','sun'].includes(pool)||!['pay','leave'].includes(mode))throw Error('FM seçimi geçersiz.');if(iso(add(parse(week),7))>iso(today))throw Error('FM değerlendirmesi hafta tamamlandıktan sonraki pazartesi yapılabilir.');if(mode==='pay'&&fmLedger().allocations.some(a=>a.lotId===id))throw Error('Bu FM hakkından izin kullanılmış. Önce ilgili izin kullanımını silmelisin.');let info=fmWeekData(week,pool);if(info.weighted<=0)throw Error('Bu grupta FM bulunmuyor.');db.fmChoices=db.fmChoices||{};let old=db.fmChoices[id];db.fmChoices[id]={mode,confirmed:old?.mode===mode&&old.confirmed===true,referenceDate:old?.referenceDate||info.refDate,baseRate:old?.baseRate??hourlyAt(info.refDate)};save();notify(`${pool==='sun'?'Pazar':'Pzt–Cmt'} fazla mesaisi ${mode==='leave'?'izin':'ücret'} olarak işaretlendi.`);return}
+if(x.dataset.fmChoice){let id=x.dataset.fmChoice,mode=x.dataset.mode,parts=id.split('|'),week=parts[0],pool=parts[1];if(!validDate(week)||!['ms','sun'].includes(pool)||!['pay','leave'].includes(mode))throw Error('FM seçimi geçersiz.');const partStart=pool==='sun'?segmentStart(iso(add(parse(week),6))):week;if(iso(add(parse(weekly(parse(partStart)).end),1))>iso(today))throw Error('FM değerlendirmesi hesap dönemi tamamlandıktan sonraki gün yapılabilir.');if(mode==='pay'&&fmLedger().allocations.some(a=>a.lotId===id))throw Error('Bu FM hakkından izin kullanılmış. Önce ilgili izin kullanımını silmelisin.');let info=fmWeekData(partStart,pool);if(info.weighted<=0)throw Error('Bu grupta FM bulunmuyor.');db.fmChoices=db.fmChoices||{};let old=fmChoiceForSegment(partStart,pool);db.fmChoices[id]={mode,confirmed:old?.mode===mode&&old.confirmed===true,referenceDate:old?.referenceDate||info.refDate,baseRate:old?.baseRate??hourlyAt(info.refDate),splitPeriod:true};save();notify(`${pool==='sun'?'Pazar':'Pzt–Cmt'} fazla mesaisi ${mode==='leave'?'izin':'ücret'} olarak işaretlendi.`);return}
 if(x.dataset.rmfmu){if(confirm('Bu FM izni kullanımını silmek istiyor musun?')){let gone=(db.fmUses||[]).find(u=>u.id===x.dataset.rmfmu);db.fmUses=(db.fmUses||[]).filter(u=>u.id!==x.dataset.rmfmu);if(gone){let r=rec(gone.date);if(r&&!r.work&&!r.annual&&!r.hourly&&!r.holidayWork&&!r.note&&r.holidayType==='none')db.records=db.records.filter(x=>x.date!==gone.date)}save();notify('FM izni kullanımı silindi.')}return}
 if(x.dataset.entryDay){if(entryDirty&&!confirm('Kaydedilmemiş değişiklikler var. Bu günden çıkılsın mı?'))return;const current=entryDay||iso(new Date());entryDay=iso(add(parse(current),Number(x.dataset.entryDay)));entryCopyDraft=null;entryDirty=false;render();return}if(x.dataset.tab){tab=x.dataset.tab;entryDay=null;entryCopyDraft=null;render();return}if(x.dataset.step){view=new Date(view.getFullYear(),view.getMonth()+Number(x.dataset.step),1);render();return}if(x.dataset.year){if(tab==='settings'){const active=x.closest('details.settingsDetails')?.querySelector('summary[data-sec]')?.dataset.sec;if(active)settingsSection=active;}reportYear+=Number(x.dataset.year);render();return}if(x.dataset.reportmonth){reportOpen=reportOpen===x.dataset.reportmonth?'':x.dataset.reportmonth;render();return}if(x.dataset.date){entryDay=x.dataset.date;tab='entry';render();return}if(x.dataset.deleteDate){if(confirm('Bu tarihteki kaydı silmek istiyor musun?')){db.records=db.records.filter(r=>r.date!==x.dataset.deleteDate);db.fmUses=(db.fmUses||[]).filter(u=>u.date!==x.dataset.deleteDate);save();notify('Kayıt silindi.')}return}
 if(x.id==='dismisslegacy'){db.legacyNotice=false;save();render();return}if(x.id==='openweekly'){tab='weekly';entryDay=iso(new Date());render();return}
@@ -587,7 +610,7 @@ document.addEventListener('change',e=>{if(tab==='entry'&&e.target.closest?.('.en
 // Açılış sırasında bir hata olursa kayıtları silmeden anlaşılır bir uyarı göster.
 try{render()}catch(err){console.error('Puantix başlangıç hatası:',err);const root=$('app');if(root)root.innerHTML='<section class="panel"><h2>Puantix açılamadı</h2><p>Uygulama açılırken bir hata oluştu. Verilerini korumak için Safari site verilerini temizleme veya uygulamayı silme.</p><p>İnternet bağlantını kontrol ederek sayfayı yeniden aç. Sorun sürerse hata mesajıyla destek iste.</p></section>'}
 if('serviceWorker' in navigator){
- window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js?v=1.8.4',{updateViaCache:'none'}).then(reg=>reg.update()).catch(err=>console.warn('Puantix önbellek güncellenemedi:',err)));
+ window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js?v=1.8.5',{updateViaCache:'none'}).then(reg=>reg.update()).catch(err=>console.warn('Puantix önbellek güncellenemedi:',err)));
 }
 
 window.addEventListener('load',()=>checkAppUpdate(false));

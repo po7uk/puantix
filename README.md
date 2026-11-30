@@ -1,3 +1,14 @@
+# Puantix 1.8.5 — Ay sonunda orantılı haftalık FM kapanışı
+
+- Pazartesi–Pazar çalışma haftası takvim ayı sınırında ayrı hesap dönemlerine ayrılır.
+- Her parçanın normal çalışma yükümlülüğü, o parçadaki normal Pazartesi–Cuma iş günleri × 8 saat olarak belirlenir. Resmî tatil oranları düşülür.
+- 1,25 katsayılı FM hakkı, parçanın normal Pazartesi–Cuma günleri başına 1 saat; üzerindeki net çalışma 1,50 katsayısıyla hesaplanır.
+- Örnek: 30 Kasım 2026 Pazartesi 10 saat = 1 saat × 1,25 ve 1 saat × 1,50. 1–4 Aralık için normal yükümlülük 32 saat ve 1,25 bandı 4 saattir.
+- Cumartesi, Pazar ve resmî tatil kuralları ile saatlik izin engeli korunur.
+- FM Ücret/İzin tercihleri, ay sonuna bölünmüş Pazartesi–Cumartesi hesap parçaları için ayrı onaylanabilir; eski kararlar korunur.
+- FM izin hakkı her ilgili hesap parçasının tamamlanmasından sonraki gün başlar; altı ay dolunca ödeme kapanış kuralına göre bordroya dönüşür.
+- Özet, takvim, rapor ve bordro aynı hesaplama motorunu kullanır.
+
 # Puantix 1.8.4 — FM İzin Süresi ve Ücrete Dönüşüm Düzeltmesi
 
 ## Yenilikler
