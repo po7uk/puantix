@@ -1,3 +1,11 @@
+# Puantix 1.8.6 — Yıllık izin / çalışma süresi çakışmasının giderilmesi
+
+- Günlük Kayıt ekranında 1 gün yıllık izin seçildiğinde normal ve resmî tatil çalışma süreleri otomatik 0 olur; saatten hesaplama modu net süre moduna geçer.
+- Sonradan kullanıcı çarktan net çalışma süresi girerse veya yeniden saat hesaplama moduna geçerse yıllık izin seçimi kaldırılır.
+- Haftalık toplu girişte yıllık izin seçilen günün çalışma süreleri sıfırlanır; çalışma girilirse yıllık izin kaldırılır.
+- Kayıt katmanında yıllık izin ile çalışma süresinin birlikte saklanması engellenir. Önceden kaydedilmiş veriler topluca değiştirilmez; düzenlenen kayıtlar tutarlı hâle getirilir.
+- Eski yerel veri anahtarı `mesaitakip-v2`, FM kuralları, bordro ve diğer kayıtlar korunur.
+
 # Puantix 1.8.5 — Ay sonunda orantılı haftalık FM kapanışı
 
 - Pazartesi–Pazar çalışma haftası takvim ayı sınırında ayrı hesap dönemlerine ayrılır.
